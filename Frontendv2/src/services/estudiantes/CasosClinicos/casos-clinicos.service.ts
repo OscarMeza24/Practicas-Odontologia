@@ -14,7 +14,19 @@ import type {
 
 const BASE_URL = '/casos-clinicos'
 
+export interface ProfesorElegible {
+  id: number
+  nombre: string
+  apellido: string
+  especialidades: { id: number }[]
+}
+
 export const casosClinicosService = {
+  async getProfesoresElegibles(): Promise<ProfesorElegible[]> {
+    const response = await apiClient.get<ProfesorElegible[]>(`${BASE_URL}/profesores-elegibles`)
+    return response.data
+  },
+
   async create(data: CrearCasoClinicoDto): Promise<CasoClinico> {
     const response = await apiClient.post<CasoClinico>(BASE_URL, data)
     return response.data

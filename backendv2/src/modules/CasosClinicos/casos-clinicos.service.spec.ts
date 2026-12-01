@@ -10,6 +10,30 @@ const professor = { id: 21, role: { nombre: RoleEnum.PROFESOR } };
 const admin = { id: 1, role: { nombre: RoleEnum.ADMIN } };
 
 describe('CasosClinicosService access and workflow', () => {
+  it('returns only the assignment fields for active professors with specialties', async () => {
+    const findMany = jest.fn().mockResolvedValue([
+      { id: 21, nombre: 'Ana', apellido: 'Pérez', especialidades: [{ especialidad: { id: 3 } }] },
+    ]);
+    const service = new CasosClinicosService({ usuario: { findMany } } as any);
+
+    await expect(service.listProfesoresElegibles()).resolves.toEqual([
+      { id: 21, nombre: 'Ana', apellido: 'Pérez', especialidades: [{ id: 3 }] },
+    ]);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        activo: true,
+        role: { nombre: RoleEnum.PROFESOR },
+        especialidades: { some: {} },
+      },
+      select: {
+        id: true,
+        nombre: true,
+        apellido: true,
+        especialidades: { select: { especialidad: { select: { id: true } } } },
+      },
+    }));
+  });
+
   it('accepts exactly the Prisma case status enum values in the DTO', async () => {
     for (const estado of Object.values(EstadoCasoClinico)) {
       const dto = Object.assign(new UpdateEstadoCasoDto(), { estado });

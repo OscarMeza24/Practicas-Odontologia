@@ -1,5 +1,5 @@
 import { computed, ref, type Ref } from 'vue'
-import type { Usuario } from '@/types/usuarios.types'
+import type { ProfesorElegible } from '@/services/estudiantes/CasosClinicos/casos-clinicos.service'
 import type { Especialidad } from '@/types/especialidades.types'
 
 /**
@@ -7,7 +7,7 @@ import type { Especialidad } from '@/types/especialidades.types'
  * Reutilizable en múltiples componentes
  */
 export const useProfesoresEspecialidades = (
-  todosProfesoresRef: Ref<Usuario[]>,
+  todosProfesoresRef: Ref<ProfesorElegible[]>,
   todasEspecialidadesRef: Ref<Especialidad[]>
 ) => {
   const profesorSeleccionadoId = ref<number>(0)

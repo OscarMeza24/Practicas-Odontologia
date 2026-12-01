@@ -18,6 +18,30 @@ interface AuthenticatedUser {
 export class CasosClinicosService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async listProfesoresElegibles() {
+    const profesores = await this.prisma.usuario.findMany({
+      where: {
+        activo: true,
+        role: { nombre: RoleEnum.PROFESOR },
+        especialidades: { some: {} },
+      },
+      select: {
+        id: true,
+        nombre: true,
+        apellido: true,
+        especialidades: {
+          select: { especialidad: { select: { id: true } } },
+        },
+      },
+      orderBy: [{ apellido: 'asc' }, { nombre: 'asc' }, { id: 'asc' }],
+    });
+
+    return profesores.map(({ especialidades, ...profesor }) => ({
+      ...profesor,
+      especialidades: especialidades.map(({ especialidad }) => especialidad),
+    }));
+  }
+
   async create(dto: CreateCasoClinicoDto, requester: AuthenticatedUser) {
     const estudianteId = requester.role.nombre === RoleEnum.ESTUDIANTE
       ? requester.id

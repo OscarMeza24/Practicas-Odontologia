@@ -30,7 +30,9 @@ class TestJwtStrategy extends PassportStrategy(Strategy, 'jwt') {
 describe('CasosClinicosController auth (isolated e2e)', () => {
   let app: INestApplication;
   let jwt: JwtService;
+  const profesores = [{ id: 21, nombre: 'Ana', apellido: 'Pérez', especialidades: [{ id: 3 }] }];
   const service = {
+    listProfesoresElegibles: jest.fn().mockResolvedValue(profesores),
     create: jest.fn().mockResolvedValue({ id: 7 }),
     findByProfesor: jest.fn().mockResolvedValue([]),
     findByEstudiante: jest.fn().mockResolvedValue([]),
@@ -60,6 +62,20 @@ describe('CasosClinicosController auth (isolated e2e)', () => {
   afterAll(async () => app.close());
 
   const tokenFor = (role: RoleEnum, id = 11) => jwt.sign({ sub: id, role });
+
+  it('limits the eligible professors directory to authenticated students and administrators', async () => {
+    const path = '/casos-clinicos/profesores-elegibles';
+    await request(app.getHttpServer()).get(path).expect(401);
+    for (const role of [RoleEnum.PROFESOR, RoleEnum.SECRETARIO]) {
+      await request(app.getHttpServer()).get(path)
+        .set('Authorization', `Bearer ${tokenFor(role)}`).expect(403);
+    }
+    expect(service.listProfesoresElegibles).not.toHaveBeenCalled();
+    for (const role of [RoleEnum.ESTUDIANTE, RoleEnum.ADMIN]) {
+      await request(app.getHttpServer()).get(path)
+        .set('Authorization', `Bearer ${tokenFor(role)}`).expect(200, profesores);
+    }
+  });
 
   it('returns 401 for requests without a token', async () => {
     await request(app.getHttpServer()).get('/casos-clinicos').expect(401);
