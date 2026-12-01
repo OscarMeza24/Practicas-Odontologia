@@ -24,6 +24,17 @@ export class CitasService {
     return new Date(`${fecha}T${hora}:00`);
   }
 
+  private trasladarHora(fecha: string, horaExistente: Date): Date {
+    const resultado = this.combinarFechaYHora(fecha, '12:00');
+    resultado.setHours(
+      horaExistente.getHours(),
+      horaExistente.getMinutes(),
+      horaExistente.getSeconds(),
+      horaExistente.getMilliseconds(),
+    );
+    return resultado;
+  }
+
   async create(createCitaDto: CreateCitaDto, requester: AuthenticatedUser) {
     // Validar paciente
     const paciente = await this.prisma.paciente.findUnique({
@@ -266,26 +277,71 @@ export class CitasService {
     // Verificar que existe
     const citaExistente = await this.findOne(id, requester);
 
-    const fechaBase = updateCitaDto.fecha
-      ? updateCitaDto.fecha
-      : citaExistente.fecha.toISOString().split('T')[0];
-    const horaInicio = updateCitaDto.horainicio
-      ? this.combinarFechaYHora(fechaBase, updateCitaDto.horainicio)
-      : citaExistente.horainicio;
-    const horaFin = updateCitaDto.horafin
-      ? this.combinarFechaYHora(fechaBase, updateCitaDto.horafin)
-      : citaExistente.horafin;
+    const cambiaFecha = updateCitaDto.fecha != null;
+    const cambiaIntervalo = Boolean(
+      cambiaFecha || updateCitaDto.horainicio || updateCitaDto.horafin,
+    );
+    const estadoFinal = updateCitaDto.estado ?? citaExistente.estado;
+    const seReactiva = citaExistente.estado === EstadoCita.CANCELADA &&
+      estadoFinal !== EstadoCita.CANCELADA;
 
-    if (horaInicio >= horaFin) {
-      throw new BadRequestException('La hora de fin debe ser posterior a la hora de inicio');
+    let intervalo = {
+      horainicio: citaExistente.horainicio,
+      horafin: citaExistente.horafin,
+    };
+    let fechaParaGuardar: Date | undefined;
+
+    if (cambiaIntervalo) {
+      let fechaBase: string;
+      if (cambiaFecha) {
+        fechaBase = updateCitaDto.fecha;
+        const mensaje = 'La fecha de la cita debe ser válida y tener formato YYYY-MM-DD';
+        if (fechaBase.length !== 10 || !/^\d{4}-\d{2}-\d{2}$/.test(fechaBase)) {
+          throw new BadRequestException(mensaje);
+        }
+        const [anio, mes, dia] = fechaBase.split('-').map(Number);
+        fechaParaGuardar = new Date(`${fechaBase}T00:00:00.000Z`);
+        if (
+          fechaParaGuardar.getUTCFullYear() !== anio ||
+          fechaParaGuardar.getUTCMonth() + 1 !== mes ||
+          fechaParaGuardar.getUTCDate() !== dia
+        ) {
+          throw new BadRequestException(mensaje);
+        }
+      } else {
+        const fechaExistente = citaExistente.fecha;
+        if (!Number.isFinite(fechaExistente.getTime())) {
+          throw new BadRequestException('La fecha de la cita no es válida');
+        }
+        // La fecha almacenada representa el día de la cita en UTC.
+        const anio = String(fechaExistente.getUTCFullYear()).padStart(4, '0');
+        const mes = String(fechaExistente.getUTCMonth() + 1).padStart(2, '0');
+        const dia = String(fechaExistente.getUTCDate()).padStart(2, '0');
+        fechaBase = `${anio}-${mes}-${dia}`;
+      }
+      intervalo = {
+        horainicio: updateCitaDto.horainicio
+          ? this.combinarFechaYHora(fechaBase, updateCitaDto.horainicio)
+          : this.trasladarHora(fechaBase, citaExistente.horainicio),
+        horafin: updateCitaDto.horafin
+          ? this.combinarFechaYHora(fechaBase, updateCitaDto.horafin)
+          : this.trasladarHora(fechaBase, citaExistente.horafin),
+      };
     }
 
-    if (updateCitaDto.fecha || updateCitaDto.horainicio || updateCitaDto.horafin) {
+    if (cambiaIntervalo || seReactiva) {
+      const { horainicio, horafin } = intervalo;
+      if (!Number.isFinite(horainicio.getTime()) || !Number.isFinite(horafin.getTime())) {
+        throw new BadRequestException('Las horas de inicio y fin deben ser válidas');
+      }
+      if (horainicio >= horafin) {
+        throw new BadRequestException('La hora de fin debe ser posterior a la hora de inicio');
+      }
       await this.ensureSinChoque({
         estudianteId: citaExistente.estudianteId,
         docenteId: citaExistente.docenteId,
-        horaInicio,
-        horaFin,
+        horaInicio: horainicio,
+        horaFin: horafin,
         excludeId: id,
       });
     }
@@ -293,13 +349,8 @@ export class CitasService {
     const citaActualizada = await this.prisma.cita.update({
       where: { id },
       data: {
-        ...(updateCitaDto.fecha && { fecha: new Date(updateCitaDto.fecha) }),
-        ...(updateCitaDto.horainicio && {
-          horainicio: horaInicio,
-        }),
-        ...(updateCitaDto.horafin && {
-          horafin: horaFin,
-        }),
+        ...(fechaParaGuardar && { fecha: fechaParaGuardar }),
+        ...(cambiaIntervalo && intervalo),
         ...(updateCitaDto.estado && { estado: updateCitaDto.estado }),
         ...(updateCitaDto.observaciones !== undefined && { observaciones: updateCitaDto.observaciones }),
       },
