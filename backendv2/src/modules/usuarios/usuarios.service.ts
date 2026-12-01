@@ -102,6 +102,44 @@ const COLUMNAS_REQUERIDAS: (keyof ExcelRow)[] = [
 export class UsuariosService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async getStats() {
+    const agruparUsuarios = this.prisma.usuario.groupBy({
+      by: ['roleId', 'activo'],
+      _count: { _all: true },
+    });
+    const [grupos, roles] = await this.prisma.$transaction(
+      [
+        agruparUsuarios,
+        this.prisma.role.findMany({
+          select: { id: true, nombre: true },
+          orderBy: { nombre: 'asc' },
+        }),
+      ],
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+
+    const cantidadPorRol = new Map<number, number>();
+    let totalUsuarios = 0;
+    let usuariosActivos = 0;
+
+    for (const { roleId, activo, _count } of grupos) {
+      const cantidad = _count._all;
+      cantidadPorRol.set(roleId, (cantidadPorRol.get(roleId) ?? 0) + cantidad);
+      totalUsuarios += cantidad;
+      if (activo) usuariosActivos += cantidad;
+    }
+
+    return {
+      totalUsuarios,
+      usuariosActivos,
+      usuariosInactivos: totalUsuarios - usuariosActivos,
+      usuariosPorRol: roles.map(({ id, nombre }) => ({
+        roleName: nombre,
+        count: cantidadPorRol.get(id) ?? 0,
+      })),
+    };
+  }
+
   // ───────────────────────────────────────────────────────────────────────────
   // CRUD estándar
   // ───────────────────────────────────────────────────────────────────────────

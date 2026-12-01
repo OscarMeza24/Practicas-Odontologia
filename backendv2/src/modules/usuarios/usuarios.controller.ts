@@ -31,7 +31,10 @@ import {
 } from './dto';
 import { JwtAuthGuard } from '../../guards/jwt-auth.guard';
 import { RolesGuard } from '../../guards/roles.guard';
+import { PermissionsGuard } from '../../guards/permissions.guard';
+import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { PermisoEnum } from '../../common/enums/permisos.enum';
 import { RoleEnum } from '../../common/enums/roles.enum';
 
 interface AuthenticatedRequest {
@@ -327,17 +330,10 @@ export class UsuariosController {
    */
   @Get('stats/overview')
   @Roles(RoleEnum.ADMIN)
-  async getStats() {
-    // Esta funcionalidad se puede implementar posteriormente
-    return {
-      message: 'Endpoint de estadísticas - pendiente de implementación',
-      // Ejemplo de lo que podría devolver:
-      // totalUsuarios: number,
-      // usuariosActivos: number,
-      // usuariosInactivos: number,
-      // usuariosPorRol: Array<{roleId: number, roleName: string, count: number}>,
-      // registrosUltimos30Dias: number
-    };
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PermisoEnum.VER_USUARIOS)
+  getStats() {
+    return this.usuariosService.getStats();
   }
 
   /**

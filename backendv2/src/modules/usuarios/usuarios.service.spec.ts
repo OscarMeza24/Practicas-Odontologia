@@ -3,6 +3,57 @@ import { UsuariosService } from './usuarios.service';
 import { CreateUsuarioDto, UsuarioFiltersDto } from './dto';
 import { RoleEnum } from '../../common/enums/roles.enum';
 
+describe('UsuariosService statistics', () => {
+  it('counts active and inactive users and includes roles with no users', async () => {
+    const grupos = [
+      { roleId: 1, activo: true, _count: { _all: 2 } },
+      { roleId: 1, activo: false, _count: { _all: 1 } },
+      { roleId: 2, activo: true, _count: { _all: 4 } },
+    ];
+    const roles = [
+      { id: 1, nombre: RoleEnum.ADMIN },
+      { id: 2, nombre: RoleEnum.ESTUDIANTE },
+      { id: 3, nombre: RoleEnum.PROFESOR },
+    ];
+    const prisma = {
+      usuario: { groupBy: jest.fn().mockResolvedValue(grupos) },
+      role: { findMany: jest.fn().mockResolvedValue(roles) },
+      $transaction: jest.fn((queries) => Promise.all(queries)),
+    };
+    const service = new UsuariosService(prisma as any);
+
+    await expect(service.getStats()).resolves.toEqual({
+      totalUsuarios: 7,
+      usuariosActivos: 6,
+      usuariosInactivos: 1,
+      usuariosPorRol: [
+        { roleName: RoleEnum.ADMIN, count: 3 },
+        { roleName: RoleEnum.ESTUDIANTE, count: 4 },
+        { roleName: RoleEnum.PROFESOR, count: 0 },
+      ],
+    });
+    expect(prisma.usuario.groupBy).toHaveBeenCalledWith({
+      by: ['roleId', 'activo'],
+      _count: { _all: true },
+    });
+  });
+
+  it('returns zero totals when the database has no users or roles', async () => {
+    const prisma = {
+      usuario: { groupBy: jest.fn().mockResolvedValue([]) },
+      role: { findMany: jest.fn().mockResolvedValue([]) },
+      $transaction: jest.fn((queries) => Promise.all(queries)),
+    };
+
+    await expect(new UsuariosService(prisma as any).getStats()).resolves.toEqual({
+      totalUsuarios: 0,
+      usuariosActivos: 0,
+      usuariosInactivos: 0,
+      usuariosPorRol: [],
+    });
+  });
+});
+
 describe('UsuariosService access control', () => {
   it('allows a professor to create a student and ignores a requested inactive state', async () => {
     const transaction = {
