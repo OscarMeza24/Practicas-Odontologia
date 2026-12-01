@@ -55,10 +55,32 @@ describe('TratamientosService access control', () => {
     await expect(service.listByCaso(7, otherStudent)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it.each(['CANCELADO', 'RECHAZADO'])(
+  it('allows the owner student to read treatments from a finalized case', async () => {
+    const records = [{ id: 1, casoClinicoId: 7 }];
+    const prisma = {
+      casoClinico: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 7,
+          estudianteId: student.id,
+          profesorId: 21,
+          estado: 'FINALIZADO',
+        }),
+      },
+      tratamiento: { findMany: jest.fn().mockResolvedValue(records) },
+    };
+    const service = new TratamientosService(prisma as any);
+
+    await expect(service.listByCaso(7, student)).resolves.toEqual(records);
+    expect(prisma.tratamiento.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { casoClinicoId: 7 } }),
+    );
+  });
+
+  it.each(['CANCELADO', 'RECHAZADO', 'FINALIZADO'])(
     'blocks creating treatments in a %s case',
     async (estado) => {
       const prisma = {
+        $transaction: jest.fn(),
         casoClinico: {
           findUnique: jest.fn().mockResolvedValue({
             id: 7,
@@ -79,6 +101,7 @@ describe('TratamientosService access control', () => {
           temperatura: '36',
         } as any),
       ).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     },
   );
 });

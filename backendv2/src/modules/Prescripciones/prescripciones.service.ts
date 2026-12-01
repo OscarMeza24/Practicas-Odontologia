@@ -102,10 +102,10 @@ export class PrescripcionesService {
 
     if (
       rejectIfRejected &&
-      (caso.estado === 'CANCELADO' || caso.estado === 'RECHAZADO')
+      (caso.estado === 'CANCELADO' || caso.estado === 'RECHAZADO' || caso.estado === 'FINALIZADO')
     ) {
       throw new BadRequestException(
-        'No puedes registrar prescripciones en un caso clínico cancelado o rechazado',
+        'No puedes registrar prescripciones en un caso clínico cancelado, rechazado o finalizado',
       );
     }
 
