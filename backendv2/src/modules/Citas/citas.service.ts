@@ -8,13 +8,15 @@ import {
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CreateCitaDto } from './dto/create-cita.dto';
 import { UpdateCitaDto } from './dto/update-cita.dto';
-import { EstadoCita } from '@prisma/client';
+import { EstadoCita, Prisma } from '@prisma/client';
 import { RoleEnum } from '../../common/enums/roles.enum';
 
 interface AuthenticatedUser {
   id: number;
   role: { nombre: RoleEnum };
 }
+
+const MENSAJE_SOLAPAMIENTO = 'Ya existe una cita que se solapa con el horario seleccionado';
 
 @Injectable()
 export class CitasService {
@@ -114,7 +116,7 @@ export class CitasService {
     });
 
     // Crear la cita
-    const cita = await this.prisma.cita.create({
+    const cita = await this.guardarCita(() => this.prisma.cita.create({
       data: {
         fecha: new Date(createCitaDto.fecha),
         horainicio: horaInicio,
@@ -156,7 +158,7 @@ export class CitasService {
           },
         },
       },
-    });
+    }));
 
     return cita;
   }
@@ -346,7 +348,7 @@ export class CitasService {
       });
     }
 
-    const citaActualizada = await this.prisma.cita.update({
+    const citaActualizada = await this.guardarCita(() => this.prisma.cita.update({
       where: { id },
       data: {
         ...(fechaParaGuardar && { fecha: fechaParaGuardar }),
@@ -384,13 +386,39 @@ export class CitasService {
           },
         },
       },
-    });
+    }));
 
     return citaActualizada;
   }
 
   async cancelar(id: number, requester?: AuthenticatedUser) {
     return this.update(id, { estado: EstadoCita.CANCELADA }, requester);
+  }
+
+  private async guardarCita<T>(escribir: () => Promise<T>): Promise<T> {
+    for (let intento = 0; ; intento++) {
+      try {
+        return await escribir();
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientUnknownRequestError) {
+          // Prisma 6.8 expone SQLSTATE y el nombre de la restricción en el diagnóstico del motor.
+          const diagnostico = error.message.match(
+            /^ConnectorError\(ConnectorError \{ user_facing_error: None, kind: QueryError\(PostgresError \{ code: "([A-Z0-9]{5})", message: "((?:\\.|[^"\\])*)"/m,
+          );
+          const codigo = diagnostico?.[1];
+          const mensaje = diagnostico?.[2];
+          if (
+            codigo === '23P01' &&
+            /\\\"citas_(?:estudiante|docente)_intervalo_excl\\\"/.test(mensaje ?? '')
+          ) {
+            throw new ConflictException(MENSAJE_SOLAPAMIENTO);
+          }
+          // PostgreSQL abortó la escritura. Al repetirla, las restricciones siguen aplicándose.
+          if (codigo === '40P01' && intento < 2) continue;
+        }
+        throw error;
+      }
+    }
   }
 
   private async ensureSinChoque({
@@ -425,9 +453,7 @@ export class CitasService {
     });
 
     if (choque) {
-      throw new ConflictException(
-        'Ya existe una cita que se solapa con el horario seleccionado',
-      );
+      throw new ConflictException(MENSAJE_SOLAPAMIENTO);
     }
   }
 

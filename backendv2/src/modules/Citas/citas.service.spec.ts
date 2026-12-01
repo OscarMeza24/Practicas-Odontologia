@@ -1,10 +1,17 @@
 import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
-import { EstadoCita } from '@prisma/client';
+import { EstadoCita, Prisma } from '@prisma/client';
 import { CitasService } from './citas.service';
 import { RoleEnum } from '../../common/enums/roles.enum';
 
 const student = { id: 11, role: { nombre: RoleEnum.ESTUDIANTE } };
 const professor = { id: 21, role: { nombre: RoleEnum.PROFESOR } };
+
+function errorPostgres(codigo: string, mensaje: string) {
+  return new Prisma.PrismaClientUnknownRequestError(
+    `ConnectorError(ConnectorError { user_facing_error: None, kind: QueryError(PostgresError { code: "${codigo}", message: ${JSON.stringify(mensaje)}, severity: "ERROR" }) })`,
+    { clientVersion: '6.8.0' },
+  );
+}
 
 describe('CitasService update', () => {
   const diaOriginal = '2026-12-01';
@@ -118,6 +125,92 @@ describe('CitasService update', () => {
     expect(prisma.cita.update).toHaveBeenCalledWith(expect.objectContaining({
       data: { estado: EstadoCita.CANCELADA },
     }));
+  });
+
+  it.each([
+    [EstadoCita.RESERVADA, { fecha: '2026-12-02' }, 'estudiante'],
+    [EstadoCita.CANCELADA, { estado: EstadoCita.RESERVADA }, 'docente'],
+  ] as const)('translates PostgreSQL exclusion on update from %s', async (estado, dto, recurso) => {
+    const { prisma, service } = setup(estado);
+    prisma.cita.update.mockRejectedValueOnce(errorPostgres(
+      '23P01',
+      'conflicting key value violates exclusion constraint "citas_' + recurso + '_intervalo_excl"',
+    ));
+    await expect(service.update(5, dto, student)).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.cita.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('CitasService booking persistence', () => {
+  const cita = {
+    fecha: '2026-12-01', horainicio: '09:00', horafin: '10:00',
+    pacienteId: 8, especialidadId: 3, estudianteId: student.id,
+  };
+
+  function setup() {
+    const prisma = {
+      paciente: { findUnique: jest.fn().mockResolvedValue({ activo: true }) },
+      especialidad: { findUnique: jest.fn().mockResolvedValue({ id: 3 }) },
+      usuario: { findUnique: jest.fn(({ where }) => Promise.resolve(
+        where.id === student.id ? { ...student, activo: true } : { ...professor, activo: true },
+      )) },
+      cita: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({ id: 5 }) },
+    };
+    return { prisma, service: new CitasService(prisma as any) };
+  }
+
+  it.each([undefined, professor.id])(
+    'queries only the selected resources, ignores cancelled rows and uses strict interval boundaries (teacher %s)',
+    async (docenteId) => {
+      const { prisma, service } = setup();
+      await service.create({ ...cita, docenteId }, student);
+      expect(prisma.cita.findFirst).toHaveBeenCalledWith({
+        where: {
+          estado: { not: EstadoCita.CANCELADA },
+          OR: [{ estudianteId: student.id }, ...(docenteId ? [{ docenteId }] : [])],
+          AND: [
+            { horainicio: { lt: new Date('2026-12-01T10:00:00') } },
+            { horafin: { gt: new Date('2026-12-01T09:00:00') } },
+          ],
+        },
+        select: { id: true },
+      });
+    },
+  );
+
+  it.each(['estudiante', 'docente'])('translates the %s exclusion on insert to 409', async (recurso) => {
+    const { prisma, service } = setup();
+    prisma.cita.create.mockRejectedValueOnce(errorPostgres(
+      '23P01',
+      'conflicting key value violates exclusion constraint "citas_' + recurso + '_intervalo_excl"',
+    ));
+    await expect(service.create(cita, student)).rejects.toMatchObject({ status: 409 });
+    expect(prisma.cita.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    errorPostgres('23P01', 'conflicting key value violates exclusion constraint "otra_exclusion"'),
+    errorPostgres('23503', 'foreign key constraint violation'),
+  ])('propagates unrelated database errors', async (error) => {
+    const { prisma, service } = setup();
+    prisma.cita.create.mockRejectedValueOnce(error);
+    await expect(service.create(cita, student)).rejects.toBe(error);
+    expect(prisma.cita.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a PostgreSQL deadlock without treating it as an exclusion violation', async () => {
+    const { prisma, service } = setup();
+    prisma.cita.create.mockRejectedValueOnce(errorPostgres('40P01', 'deadlock detected'));
+    await expect(service.create(cita, student)).resolves.toEqual({ id: 5 });
+    expect(prisma.cita.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('propagates a PostgreSQL deadlock after bounded retries', async () => {
+    const { prisma, service } = setup();
+    const error = errorPostgres('40P01', 'deadlock detected');
+    prisma.cita.create.mockRejectedValue(error);
+    await expect(service.create(cita, student)).rejects.toBe(error);
+    expect(prisma.cita.create).toHaveBeenCalledTimes(3);
   });
 });
 
