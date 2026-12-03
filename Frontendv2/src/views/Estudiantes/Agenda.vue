@@ -150,11 +150,10 @@ import { useToast } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { pacientesService } from '@/services/estudiantes/Pacientes/pacientes.service'
 import { especialidadesService } from '@/services/Admin/especialidades.service'
-import { usuariosService } from '@/services/Admin/usuarios.service'
+import { casosClinicosService, type ProfesorElegible } from '@/services/estudiantes/CasosClinicos/casos-clinicos.service'
 import citasService, { type Cita } from '@/services/estudiantes/Citas/citas.service'
 import type { Paciente } from '@/types/pacientes.types'
 import type { Especialidad } from '@/types/especialidades.types'
-import type { Usuario } from '@/types/usuarios.types'
 import '@/assets/styles/Estudiantes/Agenda.css'
 
 interface CalendarDay {
@@ -173,7 +172,7 @@ const isSaving = ref(false)
 const citas = ref<Cita[]>([])
 const pacientes = ref<Paciente[]>([])
 const especialidades = ref<Especialidad[]>([])
-const docentes = ref<Usuario[]>([])
+const docentes = ref<ProfesorElegible[]>([])
 
 const currentMonth = ref(new Date(new Date().getFullYear(), new Date().getMonth(), 1))
 const selectedDate = ref(new Date().toISOString().slice(0, 10))
@@ -345,22 +344,30 @@ const loadData = async () => {
 
 	isLoading.value = true
 	try {
-		const [citasResponse, pacientesResponse, especialidadesResponse, usuariosResponse] = await Promise.all([
-			citasService.obtenerCitasPorEstudiante(authStore.user.id),
-			pacientesService.getAll({ limit: 500, activo: true }),
-			especialidadesService.getAll(),
-			usuariosService.getAll({ limit: 300 }),
-		])
-
-		citas.value = citasResponse
-		pacientes.value = pacientesResponse.data
-		especialidades.value = especialidadesResponse
-		docentes.value = usuariosResponse.data.filter((user) => user.role?.nombre === 'PROFESOR')
+		citas.value = await citasService.obtenerCitas()
 	} catch (error) {
 		toast.error('No se pudo cargar la agenda de citas')
 	} finally {
 		isLoading.value = false
 	}
+}
+
+const loadCatalogos = async () => {
+	const [pacientesResponse, especialidadesResponse, docentesResponse] = await Promise.allSettled([
+		pacientesService.getAll({ limit: 500, activo: true }),
+		especialidadesService.getAll(),
+		// Para el profesor, el backend asigna el docente desde la sesión.
+		authStore.hasRole('PROFESOR') ? Promise.resolve([]) : casosClinicosService.getProfesoresElegibles(),
+	])
+
+	if (pacientesResponse.status === 'fulfilled') pacientes.value = pacientesResponse.value.data
+	else toast.error('No se pudieron cargar los pacientes.')
+
+	if (especialidadesResponse.status === 'fulfilled') especialidades.value = especialidadesResponse.value
+	else toast.error('No se pudieron cargar las especialidades.')
+
+	if (docentesResponse.status === 'fulfilled') docentes.value = docentesResponse.value
+	else toast.error('No se pudieron cargar los docentes.')
 }
 
 const handleSubmit = async () => {
@@ -402,6 +409,6 @@ const handleSubmit = async () => {
 
 onMounted(async () => {
 	selectedDate.value = today
-	await loadData()
+	await Promise.all([loadData(), loadCatalogos()])
 })
 </script>

@@ -10,6 +10,30 @@ const professor = { id: 21, role: { nombre: RoleEnum.PROFESOR } };
 const admin = { id: 1, role: { nombre: RoleEnum.ADMIN } };
 
 describe('CasosClinicosService access and workflow', () => {
+  it('returns only the assignment fields for active professors with specialties', async () => {
+    const findMany = jest.fn().mockResolvedValue([
+      { id: 21, nombre: 'Ana', apellido: 'Pérez', especialidades: [{ especialidad: { id: 3 } }] },
+    ]);
+    const service = new CasosClinicosService({ usuario: { findMany } } as any);
+
+    await expect(service.listProfesoresElegibles()).resolves.toEqual([
+      { id: 21, nombre: 'Ana', apellido: 'Pérez', especialidades: [{ id: 3 }] },
+    ]);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        activo: true,
+        role: { nombre: RoleEnum.PROFESOR },
+        especialidades: { some: {} },
+      },
+      select: {
+        id: true,
+        nombre: true,
+        apellido: true,
+        especialidades: { select: { especialidad: { select: { id: true } } } },
+      },
+    }));
+  });
+
   it('accepts exactly the Prisma case status enum values in the DTO', async () => {
     for (const estado of Object.values(EstadoCasoClinico)) {
       const dto = Object.assign(new UpdateEstadoCasoDto(), { estado });
@@ -310,5 +334,60 @@ describe('CasosClinicosService access and workflow', () => {
     expect(prisma.casoClinico.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { profesorId: professor.id } }),
     );
+  });
+
+  it('blocks assigning an inactive patient or user to a case', async () => {
+    const prismaPacienteInactivo = {
+      paciente: { findUnique: jest.fn().mockResolvedValue({ id: 8, activo: false }) },
+    };
+    const servicePaciente = new CasosClinicosService(prismaPacienteInactivo as any);
+
+    await expect(
+      servicePaciente.create(
+        { pacienteId: 8, profesorId: professor.id, estudianteId: student.id, especialidadId: 5 } as any,
+        student,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    const prismaUsuarioInactivo = {
+      paciente: { findUnique: jest.fn().mockResolvedValue({ id: 8, activo: true }) },
+      usuario: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: professor.id,
+          activo: false,
+          role: { nombre: RoleEnum.PROFESOR },
+        }),
+      },
+    };
+    const serviceUsuario = new CasosClinicosService(prismaUsuarioInactivo as any);
+
+    await expect(
+      serviceUsuario.create(
+        { pacienteId: 8, profesorId: professor.id, estudianteId: student.id, especialidadId: 5 } as any,
+        student,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('blocks observations by an unassigned professor', async () => {
+    const prisma = {
+      casoClinico: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 7,
+          estudianteId: student.id,
+          profesorId: professor.id,
+        }),
+      },
+      observacion: { create: jest.fn() },
+    };
+    const service = new CasosClinicosService(prisma as any);
+
+    await expect(
+      service.createObservacion(
+        { casoClinicoId: 7, contenido: 'Sin acceso' } as any,
+        { ...professor, id: 22 },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.observacion.create).not.toHaveBeenCalled();
   });
 });

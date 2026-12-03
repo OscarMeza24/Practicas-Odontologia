@@ -98,7 +98,7 @@ export const usuariosService = {
    * Obtener estadísticas de usuarios
    */
   async getStats(): Promise<UsuarioStats> {
-    const response = await apiClient.get<UsuarioStats>(`${USUARIOS_BASE_URL}/stats`)
+    const response = await apiClient.get<UsuarioStats>(`${USUARIOS_BASE_URL}/stats/overview`)
     return response.data
   },
 

@@ -11,8 +11,8 @@
 		</header>
 
 		<div v-if="isLoading" class="page-state">Cargando informacion...</div>
-		<div v-else-if="loadError" class="page-state error">{{ loadError }}</div>
 		<div v-else class="page-content">
+			<div v-if="loadError" class="page-state error" role="alert">{{ loadError }}</div>
 			<div v-if="paciente" class="patient-card">
 				<div class="patient-header">
 					<div class="patient-title">Paciente seleccionado</div>
@@ -65,6 +65,7 @@
 				<div class="form-grid">
 					<div class="form-field">
 						<label for="profesor">Profesor asignado</label>
+						<p v-if="profesoresError" class="help-text error" role="alert">{{ profesoresError }}</p>
 						<select id="profesor" v-model.number="form.profesorId" @change="profesorSeleccionadoId = form.profesorId" required>
 							<option :value="0" disabled>Seleccione un profesor</option>
 							<option v-for="profesor in profesoresFiltrados" :key="profesor.id" :value="profesor.id">
@@ -221,8 +222,7 @@ import { useToast } from '@/composables/useToast'
 import { useProfesoresEspecialidades } from '@/composables/useProfesoresEspecialidades'
 import { pacientesService } from '@/services/estudiantes/Pacientes/pacientes.service'
 import { especialidadesService } from '@/services/Admin/especialidades.service'
-import { usuariosService } from '@/services/Admin/usuarios.service'
-import { casosClinicosService } from '@/services/estudiantes/CasosClinicos/casos-clinicos.service'
+import { casosClinicosService, type ProfesorElegible } from '@/services/estudiantes/CasosClinicos/casos-clinicos.service'
 import { odontogramaService } from '@/services/estudiantes/Odontograma/odontograma.service'
 import { preguntasClinicasService } from '@/services/Profesores/preguntas-clinicas.service'
 import { archivosService } from '@/services/common/archivos.service'
@@ -230,7 +230,6 @@ import OdontogramaSincronizado from '@/components/estudiantes/Odontograma/Odonto
 import PreguntasDinamicas from '@/components/estudiantes/PreguntasDinamicas.vue'
 import type { Paciente } from '@/types/pacientes.types'
 import type { Especialidad } from '@/types/especialidades.types'
-import type { Usuario } from '@/types/usuarios.types'
 import type { CrearCasoClinicoDto } from '@/types/casosClinicos.types'
 import { useOdontograma } from '@/composables/useOdontograma'
 import type { PreguntaClinica, RespuestaClinicaInput } from '@/types/preguntasClinicas.types'
@@ -242,11 +241,12 @@ const authStore = useAuthStore()
 const toast = useToast()
 
 const paciente = ref<Paciente | null>(null)
-const todosProfesores = ref<Usuario[]>([])
+const todosProfesores = ref<ProfesorElegible[]>([])
 const todasEspecialidades = ref<Especialidad[]>([])
 const isLoading = ref(true)
 const isSaving = ref(false)
 const loadError = ref<string | null>(null)
+const profesoresError = ref<string | null>(null)
 const searchTerm = ref('')
 const searchResults = ref<Paciente[]>([])
 const isSearching = ref(false)
@@ -312,7 +312,9 @@ const isFormValid = computed(() => {
   return Boolean(
     pacienteSeleccionadoId.value > 0 &&
     estudianteId.value > 0 &&
-    form.profesorId > 0 &&
+    !profesoresError.value &&
+    todosProfesores.value.some((profesor) => profesor.id === form.profesorId) &&
+    !loadError.value &&
     form.especialidadId > 0 &&
     isValidCombination.value &&
     form.motivoConsulta.trim() &&
@@ -329,42 +331,34 @@ const isFormValid = computed(() => {
 })
 
 const loadData = async () => {
-  try {
-    const requests: Array<Promise<any>> = [
-      especialidadesService.getAll(),
-      usuariosService.getAll({ limit: 200 })
-    ]
+  const [especialidades, profesores, pacienteInicial] = await Promise.allSettled([
+    especialidadesService.getAll(),
+    casosClinicosService.getProfesoresElegibles(),
+    pacienteId.value > 0 ? pacientesService.getById(pacienteId.value) : Promise.resolve(null)
+  ])
 
-    if (pacienteId.value > 0) {
-      requests.push(pacientesService.getById(pacienteId.value))
-    }
-
-    const responses = await Promise.all(requests)
-    const [especialidadesResponse, usuariosResponse, ...rest] = responses
-
-    todasEspecialidades.value = especialidadesResponse
-    todosProfesores.value = usuariosResponse.data.filter((usuario: Usuario) => {
-      const roleName = usuario.role?.nombre?.toLowerCase() || ''
-      return roleName === 'profesor' || roleName === 'docente'
-    })
-
-    const pacienteResponse = rest[0]
-    if (pacienteResponse) {
-      paciente.value = pacienteResponse
-    }
-
-    if (todosProfesores.value.length === 1) {
-      form.profesorId = todosProfesores.value[0]?.id || 0
-    }
-
-    if (todasEspecialidades.value.length === 1) {
-      form.especialidadId = todasEspecialidades.value[0]?.id || 0
-    }
-  } catch (error) {
-    loadError.value = 'Error cargando datos'
-  } finally {
-    isLoading.value = false
+  if (especialidades.status === 'fulfilled') {
+    todasEspecialidades.value = especialidades.value
+    if (especialidades.value.length === 1) form.especialidadId = especialidades.value[0]!.id
+  } else {
+    loadError.value = 'No se pudieron cargar las especialidades.'
   }
+
+  if (profesores.status === 'fulfilled') {
+    todosProfesores.value = profesores.value
+    if (profesores.value.length === 1) form.profesorId = profesores.value[0]!.id
+    if (profesores.value.length === 0) profesoresError.value = 'No hay profesores elegibles para asignar.'
+  } else {
+    profesoresError.value = 'No se pudieron cargar los profesores elegibles.'
+  }
+
+  if (pacienteInicial.status === 'fulfilled') {
+    paciente.value = pacienteInicial.value
+  } else {
+    toast.error('No se pudo cargar el paciente seleccionado. Puedes buscarlo de nuevo.')
+  }
+
+  isLoading.value = false
 }
 
 const handleSearch = async () => {

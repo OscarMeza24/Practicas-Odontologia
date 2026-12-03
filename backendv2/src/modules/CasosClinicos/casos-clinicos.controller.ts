@@ -41,6 +41,12 @@ export class CasosClinicosController {
     return this.service.create(dto, request.user);
   }
 
+  @Get('profesores-elegibles')
+  @Roles(RoleEnum.ADMIN, RoleEnum.ESTUDIANTE)
+  listProfesoresElegibles() {
+    return this.service.listProfesoresElegibles();
+  }
+
   @Get('profesor/:profesorId')
   @Roles(RoleEnum.ADMIN, RoleEnum.PROFESOR)
   async findByProfesor(
@@ -92,7 +98,7 @@ export class CasosClinicosController {
   }
 
   @Post('observaciones')
-  @Roles(RoleEnum.ADMIN, RoleEnum.PROFESOR)
+  @Roles(RoleEnum.PROFESOR)
   @HttpCode(HttpStatus.CREATED)
   async createObservacion(
     @Body() dto: CreateObservacionDto,

@@ -1,5 +1,7 @@
 # Flujos de trabajo
 
+*Corte técnico del 2 de diciembre de 2026 · rama main · revisión 24e1959.*
+
 Los flujos actuales documentan el alcance observado. Las propuestas requieren las decisiones de la [lista de pendientes](08_pendientes_y_mejoras.md).
 
 ## Autenticación y sesión
@@ -70,23 +72,23 @@ flowchart TD
 
 ## Roles
 
-- **Objetivo.** Listar roles. Crear rol. Editar o eliminar rol. Asignar permisos al rol.
-- **Actores y condición previa.** Público para catálogo; gestor previsto. Cliente consulta catálogo o solicita gestión.
+- **Objetivo.** Administración de roles y asignaciones
+- **Actores y condición previa.** Administrador con JWT y permiso según operación
 - **Validaciones y estados.** El servicio verifica unicidad y existencia de permisos; la asignación usa transacción.
-- **Datos, resultado y excepciones.** Las rutas con permiso necesitan un usuario autenticado que el controlador no carga. JWT comentado a nivel de controlador; solo listado básico tiene ruta sin metadatos de permiso.
-- **Trabajo pendiente.** Restablecer cadena JWT y permisos y conectar administración cuando se apruebe.
+- **Datos, resultado y excepciones.** La API exige JWT, rol Administrador y VER_ROLES para consulta o GESTIONAR_ROLES para mutaciones. Las escrituras leen su resultado dentro de la transacción. No se identificó pantalla de administración activa.
+- **Trabajo pendiente.** Revisar delegación, protección de roles base y validación de entradas
 - **Evidencia.** [roles.controller.ts](../../backendv2/src/modules/roles/roles.controller.ts), [roles.service.ts](../../backendv2/src/modules/roles/roles.service.ts).
 
 ### Actual
 
 ```mermaid
 flowchart TD
-    N0["Cliente consulta catálogo o solicita gestión"]
-    N1["PermissionsGuard examina metadatos"]
+    N0["Administrador presenta JWT"]
+    N1["RolesGuard exige Administrador"]
     N0 --> N1
-    N2["El listado básico llega a Prisma"]
+    N2["PermissionsGuard verifica VER_ROLES o GESTIONAR_ROLES"]
     N1 --> N2
-    N3["Las rutas con permiso necesitan un usuario autenticado que el controlador no carga"]
+    N3["El servicio consulta o escribe y devuelve el resultado"]
     N2 --> N3
 ```
 
@@ -136,23 +138,23 @@ flowchart TD
 
 ## Pacientes
 
-- **Objetivo.** Registrar paciente. Buscar, paginar y consultar paciente. Consultar historial completo. Editar paciente. Desactivar y reactivar paciente.
-- **Actores y condición previa.** Administrador, profesor y estudiante; edición y actividad por administrador. Actor autorizado selecciona o registra paciente.
+- **Objetivo.** Alta, consulta, historial y gestión de actividad
+- **Actores y condición previa.** Administrador, profesor y estudiante según operación
 - **Validaciones y estados.** Correo y documento se comprueban antes de guardar; modificación y cambios de actividad reservados al administrador.
-- **Datos, resultado y excepciones.** Administrador puede cambiar estado activo. Conflicto de identificación, paciente ausente o parroquia inválida; alcance de historial requiere validación clínica.
-- **Trabajo pendiente.** Acordar alcance por vínculo clínico y comprobar datos que se devuelven por rol.
+- **Datos, resultado y excepciones.** Administrador consulta el historial completo. Profesor y estudiante ven únicamente casos asignados o propios, respectivamente. Sin casos autorizados reciben 403. El tamizaje agregado solo se devuelve al administrador.
+- **Trabajo pendiente.** Definir alcance previo al caso y validar los accesos en entorno representativo
 - **Evidencia.** [pacientes.controller.ts](../../backendv2/src/modules/Pacientes/pacientes.controller.ts), [pacientes.service.ts](../../backendv2/src/modules/Pacientes/pacientes.service.ts), [PacientesView.vue](../../Frontendv2/src/views/Estudiantes/PacientesView.vue), [PacienteModal.vue](../../Frontendv2/src/components/estudiantes/PacienteModal.vue), [HistorialCompletoModal.vue](../../Frontendv2/src/components/estudiantes/pacientes/HistorialCompletoModal.vue).
 
 ### Actual
 
 ```mermaid
 flowchart TD
-    N0["Actor autorizado selecciona o registra paciente"]
-    N1["DTO valida datos y servicio comprueba unicidad y parroquia"]
+    N0["Actor selecciona paciente"]
+    N1["La API valida rol y operación"]
     N0 --> N1
-    N2["Prisma guarda o consulta historial"]
+    N2["Prisma filtra casos por docente o estudiante si aplica"]
     N1 --> N2
-    N3["Administrador puede cambiar estado activo"]
+    N3["El historial agrega solo casos permitidos; sin vínculo responde 403"]
     N2 --> N3
 ```
 
@@ -439,25 +441,25 @@ flowchart TD
 
 ## Citas y agenda
 
-- **Objetivo.** Reservar cita. Listar y consultar citas. Editar o reprogramar cita. Cancelar cita.
-- **Actores y condición previa.** ADMIN, PROFESOR y ESTUDIANTE en UI; cuenta JWT en API. Actor elige paciente y horario.
+- **Objetivo.** Alta, consulta, reprogramación, cancelación y reactivación
+- **Actores y condición previa.** Administrador, profesor participante y estudiante propietario
 - **Validaciones y estados.** Paciente, especialidad y usuarios indicados deben existir; hora final posterior a la inicial en creación.
-- **Datos, resultado y excepciones.** Cancelación cambia estado a CANCELADA. Edición parcial no siempre contrasta ambos extremos; sin control de vínculo, disponibilidad o solapamiento.
-- **Trabajo pendiente.** Validar fecha y ventana resultantes, roles, concurrencia y zona horaria.
+- **Datos, resultado y excepciones.** JWT y rol. Administrador accede globalmente; profesor y estudiante se limitan a sus citas según asignación. Alta, reprogramación y reactivación comprueban cruces de estudiante o docente; PostgreSQL añade exclusión cuando la migración está aplicada.
+- **Trabajo pendiente.** Confirmar migración en destino, zona horaria, citas pasadas y recursos adicionales
 - **Evidencia.** [citas.controller.ts](../../backendv2/src/modules/Citas/citas.controller.ts), [citas.service.ts](../../backendv2/src/modules/Citas/citas.service.ts), [Agenda.vue](../../Frontendv2/src/views/Estudiantes/Agenda.vue), [CitasModal.vue](../../Frontendv2/src/components/estudiantes/pacientes/CitasModal.vue).
 
 ### Actual
 
 ```mermaid
 flowchart TD
-    N0["Actor elige paciente y horario"]
-    N1["API comprueba referencias y orden de horas al alta"]
+    N0["Actor selecciona paciente, participantes e intervalo"]
+    N1["API valida rol, vínculo y horario"]
     N0 --> N1
-    N2["Cita nace RESERVADA"]
+    N2["Servicio comprueba solapamientos aplicables"]
     N1 --> N2
-    N3["Agenda consulta, edita o cancela"]
+    N3["PostgreSQL protege carreras cuando la exclusión está aplicada"]
     N2 --> N3
-    N4["Cancelación cambia estado a CANCELADA"]
+    N4["Agenda devuelve la cita o informa conflicto"]
     N3 --> N4
 ```
 
@@ -503,23 +505,23 @@ flowchart TD
 
 ## Odontograma
 
-- **Objetivo.** Registrar datos dentales y nota general. Consultar odontograma por caso.
-- **Actores y condición previa.** Estudiante en flujo de caso; JWT en API. Actor abre caso y edita caras u observación.
+- **Objetivo.** Registrar y consultar datos por pieza y cara, y notas del odontograma
+- **Actores y condición previa.** Administrador, profesor asignado y estudiante propietario según operación
 - **Validaciones y estados.** Debe existir al menos una cara dental o una observación general.
-- **Datos, resultado y excepciones.** Consulta reconstruye odontograma del caso. Existencia de caso y usuarios no equivale a comprobar vínculo con actor.
-- **Trabajo pendiente.** Aplicar autorización por caso y probar reenvíos, edición y reconstrucción.
+- **Datos, resultado y excepciones.** Administrador y estudiante propietario pueden guardar. Profesor asignado, estudiante propietario y administrador pueden consultar. El guardado valida el contrato dental, conserva IDs y usa una transacción. El alta integra 2D y 3D sincronizados; los historiales los muestran en lectura.
+- **Trabajo pendiente.** Validar conclusión sin piezas, recuperación de alta parcial y representación en dispositivos objetivo
 - **Evidencia.** [odontograma.controller.ts](../../backendv2/src/modules/Odontograma/odontograma.controller.ts), [odontograma.service.ts](../../backendv2/src/modules/Odontograma/odontograma.service.ts), [OdontogramaEditor.vue](../../Frontendv2/src/components/estudiantes/Odontograma/OdontogramaEditor.vue), [CasoClinico.vue](../../Frontendv2/src/views/Estudiantes/CasoClinico.vue).
 
 ### Actual
 
 ```mermaid
 flowchart TD
-    N0["Actor abre caso y edita caras u observación"]
-    N1["Servicio confirma caso y usuarios"]
+    N0["Caso autorizado abre editor 2D y visor 3D"]
+    N1["Selección y cambios clínicos comparten estado"]
     N0 --> N1
-    N2["Transacción guarda datos dentales y observación"]
+    N2["POST guarda piezas y nota en una transacción"]
     N1 --> N2
-    N3["Consulta reconstruye odontograma del caso"]
+    N3["Historial autorizado presenta el resultado en modo lectura"]
     N2 --> N3
 ```
 
@@ -633,23 +635,23 @@ flowchart TD
 
 ## Tratamientos
 
-- **Objetivo.** Consultar tratamientos del caso. Registrar tratamiento y signos vitales. Registrar receta opcional en la misma operación.
-- **Actores y condición previa.** Estudiante propietario. Propietario abre caso.
+- **Objetivo.** Listar y registrar tratamientos del caso; receta opcional en el alta
+- **Actores y condición previa.** Administrador, profesor asignado y estudiante propietario
 - **Validaciones y estados.** Solo el estudiante vinculado opera; el alta se bloquea si el caso está cancelado.
-- **Datos, resultado y excepciones.** Puede mover el caso a EN_TRATAMIENTO. Sin endpoints de seguimiento del tratamiento; la UI administrativa no confiere acceso ajeno; normalización de códigos difiere entre validación y escritura.
-- **Trabajo pendiente.** Alinear alta con revisión clínica, normalizar una sola vez y definir seguimiento.
+- **Datos, resultado y excepciones.** Administrador, profesor asignado y estudiante propietario pueden leer y registrar por API. Las altas se bloquean en CANCELADO, RECHAZADO y FINALIZADO. Las lecturas históricas siguen permitidas dentro del alcance del actor. Las altas de tratamiento o receta aún pueden mover EN_REVISION a EN_TRATAMIENTO. Los servicios bloquean altas en CANCELADO, RECHAZADO y FINALIZADO. La secuencia de revisión y atención requiere definición clínica.
+- **Trabajo pendiente.** Acordar transiciones y normalización de códigos
 - **Evidencia.** [tratamientos.controller.ts](../../backendv2/src/modules/Tratamientos/tratamientos.controller.ts), [tratamientos.service.ts](../../backendv2/src/modules/Tratamientos/tratamientos.service.ts), [TratamientosPrescripcionesView.vue](../../Frontendv2/src/views/Estudiantes/TratamientosPrescripcionesView.vue), [TratamientoCasoModal.vue](../../Frontendv2/src/components/estudiantes/tratamientos/TratamientoCasoModal.vue).
 
 ### Actual
 
 ```mermaid
 flowchart TD
-    N0["Propietario abre caso"]
-    N1["Servicio valida vínculo, que no esté cancelado y códigos"]
+    N0["API comprueba rol, participantes y estado"]
+    N1["Servicio comprueba códigos"]
     N0 --> N1
-    N2["Transacción guarda tratamiento PENDIENTE y receta opcional"]
+    N2["Transacción guarda tratamiento y receta opcional"]
     N1 --> N2
-    N3["Puede mover el caso a EN_TRATAMIENTO"]
+    N3["El caso puede cambiar de EN_REVISION a EN_TRATAMIENTO"]
     N2 --> N3
 ```
 
@@ -668,24 +670,22 @@ flowchart TD
 
 ## Prescripciones
 
-- **Objetivo.** Consultar prescripciones por caso. Crear prescripción con posología y presentación.
-- **Actores y condición previa.** Estudiante propietario. Propietario abre caso.
+- **Objetivo.** Listar y registrar recetas básicas por caso
+- **Actores y condición previa.** Administrador, profesor asignado y estudiante propietario
 - **Validaciones y estados.** El caso cancelado impide crear receta; consulta requiere que el actor sea el estudiante vinculado.
-- **Datos, resultado y excepciones.** Si estaba EN_REVISION actualiza el caso por separado. Alta y cambio de caso no son atómicos; revisión, emisión y transiciones requieren definición.
-- **Trabajo pendiente.** Unificar política de estados y confirmar aprobación de recetas con clínica.
+- **Datos, resultado y excepciones.** Administrador, profesor asignado y estudiante propietario pueden leer y registrar por API. Las altas se bloquean en CANCELADO, RECHAZADO y FINALIZADO. Las lecturas históricas siguen permitidas dentro del alcance del actor. La receta independiente y el cambio del caso se escriben por separado.
+- **Trabajo pendiente.** Acordar habilitación, revisión y transacción de la receta independiente
 - **Evidencia.** [prescripciones.controller.ts](../../backendv2/src/modules/Prescripciones/prescripciones.controller.ts), [prescripciones.service.ts](../../backendv2/src/modules/Prescripciones/prescripciones.service.ts), [TratamientosPrescripcionesView.vue](../../Frontendv2/src/views/Estudiantes/TratamientosPrescripcionesView.vue), [prescripciones.service.ts](../../Frontendv2/src/services/estudiantes/Prescripciones/prescripciones.service.ts).
 
 ### Actual
 
 ```mermaid
 flowchart TD
-    N0["Propietario abre caso"]
-    N1["Servicio comprueba vínculo y estado"]
+    N0["API comprueba actor y estado"]
+    N1["Servicio registra receta como PENDIENTE"]
     N0 --> N1
-    N2["Guarda medicamento, dosis y demás datos como PENDIENTE"]
+    N2["Si el caso está EN_REVISION, actualiza su estado por separado"]
     N1 --> N2
-    N3["Si estaba EN_REVISION actualiza el caso por separado"]
-    N2 --> N3
 ```
 
 ### Propuesto
@@ -734,24 +734,22 @@ flowchart TD
 
 ## Observaciones
 
-- **Objetivo.** Añadir y leer observaciones de caso. Registrar nota general de odontograma.
-- **Actores y condición previa.** Profesor asignado y administrador; estudiante según lectura del caso. Profesor asignado o administrador comenta desde caso.
+- **Objetivo.** Agregar y consultar notas del caso y del odontograma
+- **Actores y condición previa.** Profesor asignado registra comentario de caso; lectura según acceso al caso
 - **Validaciones y estados.** La observación de caso se agrega con autor autenticado; profesor debe estar asignado.
-- **Datos, resultado y excepciones.** Odontograma puede guardar nota general. ObservacionesModule existe pero AppModule no lo registra; seguimiento y respuesta no están conectados.
-- **Trabajo pendiente.** Confirmar destinatarios, respuesta y cierre; reutilizar la persistencia existente.
+- **Datos, resultado y excepciones.** La creación de observaciones de caso está reservada al profesor asignado. La consulta se limita al alcance del caso. La nota general de odontograma sigue la autorización propia de ese módulo.
+- **Trabajo pendiente.** Definir respuesta y cierre. El módulo independiente permanece sin registrar.
 - **Evidencia.** [observaciones.controller.ts](../../backendv2/src/modules/observaciones/observaciones.controller.ts), [observaciones.service.ts](../../backendv2/src/modules/observaciones/observaciones.service.ts), [CasosPendientesView.vue](../../Frontendv2/src/views/Profesor/CasosPendientesView.vue), [casos-clinicos.service.ts](../../Frontendv2/src/services/estudiantes/CasosClinicos/casos-clinicos.service.ts).
 
 ### Actual
 
 ```mermaid
 flowchart TD
-    N0["Profesor asignado o administrador comenta desde caso"]
-    N1["CasosClinicosService autoriza y crea observación PENDIENTE"]
+    N0["Profesor asignado agrega nota desde el caso"]
+    N1["Servicio verifica asignación y persiste la observación"]
     N0 --> N1
-    N2["El caso devuelve observaciones"]
+    N2["El historial autorizado recupera la nota"]
     N1 --> N2
-    N3["Odontograma puede guardar nota general"]
-    N2 --> N3
 ```
 
 ### Propuesto
@@ -898,4 +896,4 @@ flowchart LR
     T -->|"Estudiante propietario con tratamiento"| F
 ```
 
-La API también permite al administrador asignar estados del enum, incluidos PENDIENTE_ESTUDIOS y CANCELADO. El diagrama muestra las transiciones explícitas observadas para profesor, estudiante y altas clínicas. El bloqueo por CANCELADO en las altas deja RECHAZADO fuera del control. El cambio a EN_TRATAMIENTO tras un alta puede dejar al docente sin una transición de revisión disponible. [Casos](../../backendv2/src/modules/CasosClinicos/casos-clinicos.service.ts#L176), [tratamientos](../../backendv2/src/modules/Tratamientos/tratamientos.service.ts#L35), [prescripciones](../../backendv2/src/modules/Prescripciones/prescripciones.service.ts#L30).
+La API también permite al administrador asignar estados del enum, incluidos PENDIENTE_ESTUDIOS y CANCELADO. El diagrama muestra las transiciones explícitas observadas para profesor, estudiante y altas clínicas. Las altas se bloquean en CANCELADO, RECHAZADO y FINALIZADO. La lectura histórica sigue su propia política de autorización. El cambio a EN_TRATAMIENTO tras un alta puede dejar al docente sin una transición de revisión disponible. [Casos](../../backendv2/src/modules/CasosClinicos/casos-clinicos.service.ts#L176), [tratamientos](../../backendv2/src/modules/Tratamientos/tratamientos.service.ts#L35), [prescripciones](../../backendv2/src/modules/Prescripciones/prescripciones.service.ts#L30).

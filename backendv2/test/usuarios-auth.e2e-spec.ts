@@ -9,6 +9,7 @@ import { UsuariosService } from '../src/modules/usuarios/usuarios.service';
 import { JwtAuthGuard } from '../src/guards/jwt-auth.guard';
 import { RolesGuard } from '../src/guards/roles.guard';
 import { RoleEnum } from '../src/common/enums/roles.enum';
+import { PermisoEnum } from '../src/common/enums/permisos.enum';
 
 const TEST_SECRET = 'usuarios-access-test-secret';
 
@@ -22,15 +23,28 @@ class TestJwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     });
   }
 
-  validate(payload: { sub: number; role: string }) {
-    return { id: payload.sub, role: { nombre: payload.role } };
+  validate(payload: { sub: number; role: string; permisos?: PermisoEnum[] }) {
+    return {
+      id: payload.sub,
+      role: {
+        nombre: payload.role,
+        permisos: (payload.permisos ?? []).map((nombre) => ({ permiso: { nombre } })),
+      },
+    };
   }
 }
 
 describe('UsuariosController access (e2e, isolated)', () => {
   let app: INestApplication;
   let jwt: JwtService;
+  const stats = {
+    totalUsuarios: 2,
+    usuariosActivos: 1,
+    usuariosInactivos: 1,
+    usuariosPorRol: [{ roleName: RoleEnum.ADMIN, count: 2 }],
+  };
   const service = {
+    getStats: jest.fn().mockResolvedValue(stats),
     create: jest.fn().mockResolvedValue({ id: 5 }),
     findAll: jest.fn().mockResolvedValue({ data: [], total: 0 }),
     findOne: jest.fn().mockResolvedValue({ id: 5 }),
@@ -66,6 +80,24 @@ describe('UsuariosController access (e2e, isolated)', () => {
 
   it('returns 401 without a token', async () => {
     await request(app.getHttpServer()).get('/usuarios').expect(401);
+  });
+
+  it('requires a JWT, the administrator role and VER_USUARIOS for statistics', async () => {
+    const path = '/usuarios/stats/overview';
+    const permisos = [PermisoEnum.VER_USUARIOS];
+    const professor = jwt.sign({ sub: 10, role: RoleEnum.PROFESOR, permisos });
+    const admin = jwt.sign({ sub: 10, role: RoleEnum.ADMIN, permisos });
+
+    await request(app.getHttpServer()).get(path).expect(401);
+    await request(app.getHttpServer()).get(path)
+      .set('Authorization', `Bearer ${tokenFor(RoleEnum.ADMIN)}`).expect(403);
+    await request(app.getHttpServer()).get(path)
+      .set('Authorization', `Bearer ${professor}`).expect(403);
+    expect(service.getStats).not.toHaveBeenCalled();
+
+    await request(app.getHttpServer()).get(path)
+      .set('Authorization', `Bearer ${admin}`).expect(200, stats);
+    expect(service.getStats).toHaveBeenCalledTimes(1);
   });
 
   it('allows an administrator to list, consult, create, edit, activate, deactivate, and delete users', async () => {
